@@ -37,3 +37,10 @@ CENTER = {"3.0", "3.1", "4.0", "4.1", "5.0", "5.0(side)", "5.1", "5.1(side)", "6
 
 # Post-mux verification: residual error (seconds) still considered imperceptible (~1 frame at 25 fps).
 VERIFY_TOLERANCE = 0.040
+# --verify only confirms an alignment that is already expected, so it is stricter than the auto-sync about what
+# counts as a measurement: windows below this correlation are noise (a dub vs the original on stereo, where
+# only music/effects match, wanders ±50 ms at 0.1-0.2) and are left out instead of being counted as error.
+VERIFY_MIN_SCORE = 0.25
+# ... and a peak near the expected alignment wins over a higher one elsewhere when it reaches this fraction of it
+# (repeated music gives near-equal peaks one period apart, e.g. 2.7 s, and noise decides which is the highest).
+VERIFY_PEAK_RATIO = 0.7
