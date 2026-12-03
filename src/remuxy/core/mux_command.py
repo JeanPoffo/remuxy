@@ -29,6 +29,14 @@ def build_mux_command(args, src, tgt, sa, codec, flt, a, ch_out, tmp):
     if copy and abs(a) > 0.0005:
         cmd += ["-itsoffset", f"{a:.6f}"]
     cmd += ["-i", str(src.path)]
+    # Subtitles are read by a second demuxer of the target (input 2). ffmpeg's scheduler only lets the inputs
+    # feeding the stream furthest behind keep reading; a sparse subtitle track (forced-only: 20 events in 2 h)
+    # stays behind until its next event, so with the subtitles on input 0 the source (the new audio) was held
+    # back while the target's demuxer ran ahead. Then either the new audio landed far behind the video in the
+    # file or, with -max_interleave_delta 0, the muxer kept the whole movie in RAM (11 GB) waiting for it.
+    # On its own input the subtitle reader runs ahead alone and only holds the few subtitle packets.
+    if any(s.get("codec_name") in SUB_TEXT | SUB_COPY for s in tgt.subs):
+        cmd += input_options(tgt.path) + ["-i", str(tgt.path)]
     if copy:
         new_map = ["-map", f"1:a:{args.audio}"]
     else:
@@ -46,18 +54,18 @@ def build_mux_command(args, src, tgt, sa, codec, flt, a, ch_out, tmp):
         elif name not in SUB_COPY:
             print(f"WARNING: subtitle #{s.get('index')} ({name or 'unknown'}) is not supported in MKV; left out.")
             continue
-        maps += ["-map", f"0:{s['index']}"]
+        maps += ["-map", f"2:{s['index']}"]
         if not args.keep_sub_default and name in IMAGE_SUBS and d.get("default"):
             sub_opts += [f"-disposition:s:{n_sub}", without_default(s)]
         n_sub += 1
     maps += ["-map", "0:t?"]
     # chapters and global metadata always come from the TARGET (otherwise, if only the source had chapters,
     # ffmpeg would use them).
-    # -max_interleave_delta 0: the muxer waits for the filtered audio instead of dumping video ahead of it.
-    # Without it the new audio ends up "late" in the file (e.g. 37 s of audio only at 24 MB) and players
-    # with a small buffer (Samsung TVs on Direct Play) stall during the first seconds.
+    # The muxer's default -max_interleave_delta (10 s) is kept: it bounds what is buffered while waiting for a
+    # stream with no packets (0 meant "wait forever", i.e. the whole movie in RAM behind a sparse subtitle).
+    # The new audio still travels with the video because the subtitles no longer hold its input back (above).
     cmd += maps + ["-map_chapters", "0", "-map_metadata", "0",
-                   "-c:v", "copy", "-c:s", "copy", "-c:t", "copy", "-max_interleave_delta", "0"] + sub_opts
+                   "-c:v", "copy", "-c:s", "copy", "-c:t", "copy"] + sub_opts
     for j, s in zip(orig_idx, origs):
         if s.get("codec_name") in NO_COPY:
             print(f"WARNING: original audio #{j} ({s['codec_name']}) cannot be copied into MKV; "

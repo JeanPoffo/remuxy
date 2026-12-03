@@ -117,7 +117,7 @@ remux SOURCE TARGET [options]
 | Option | Default | Description |
 | --- | --- | --- |
 | `--auto-sync` | off | Measures the real alignment by audio correlation (delay, speed, drift, cuts). Needs `numpy`; decodes both tracks once (a 1-hour movie took 75 s with `--auto-sync --verify`). |
-| `--verify` | off | Measures the residual error of the new audio in the output. Needs `numpy`; not available with `--replace`. Exit code 2 above 40 ms. |
+| `--verify` | off | Measures the residual error of the new audio in the output. Needs `numpy`; not available with `--replace`. Exit code 2 above 40 ms; `inconclusive` (exit 0) when too few windows match the original reliably. |
 | `--points N` | `12` | Number of measured windows (min. 3). |
 | `--window S` | `120` | Maximum window length (s); shrinks by itself on short movies. |
 | `--search S` | `30` | Window search ± (s) when the whole-movie correlation finds no clear peak. When it does, the delay has no limit and this barely matters. |
@@ -186,7 +186,7 @@ Candidates the durations cannot separate (e.g. 23.976 vs 24 fps, 0.1% apart) pri
 3. **Vote:** only what a group of windows agrees on counts (same delay within 60 ms, or the same line if there is drift): at least 3 windows and 40% of them, spanning windows that share no audio. False peaks land at random and do not agree.
 4. **Result:** constant delay → shift only; **drift** → speed factor too, windows redone with it compensated; **different cuts** → if the left-out windows agree on *another* delay, it reports which stretch will be off and by how much (one adjustment cannot fix both); **inconclusive** (unrelated audio) → keeps the metadata model and warns.
 
-**3. Verification (`--verify`).** Measures the new audio against the target's original audio in the output, with the same windows and vote, and prints median and max error. Up to ~40 ms (1 frame at 25 fps) is imperceptible; above it prints `ALERT` and **exits with code 2** (useful for batches). With `--offset` the deviation is treated as intentional.
+**3. Verification (`--verify`).** Measures the new audio against the target's original audio in the output, with the same windows and vote, and prints median and max error. Up to ~40 ms (1 frame at 25 fps) is imperceptible; above it prints `ALERT` and **exits with code 2** (useful for batches). With `--offset` the deviation is treated as intentional. Since it only confirms an expected alignment, it is stricter than `--auto-sync`: windows with correlation below 0.25 are left out as noise (a dub vs. the original on stereo can wander ±50 ms at 0.1–0.2), and a peak near the expected alignment wins over a higher one elsewhere when it reaches 70% of it (music that repeats every few seconds gives near-equal peaks one period apart). With fewer than 3 reliable windows it prints `inconclusive` and exits with 0: nothing was measured, so check by ear.
 
 **4. Plex/TV compatibility (always)** <a name="plex"></a>
 
@@ -202,7 +202,7 @@ Candidates the durations cannot separate (e.g. 23.976 vs 24 fps, 0.1% apart) pri
 | Removing "default" keeps the other flags (forced, comment...) | Commentary tracks and forced subs stay intact | auto |
 | Timestamp gaps in the source audio become silence (`aresample=async=1`) | Otherwise the audio "glues" over the gap and drifts from there on | auto |
 | DVD VOB/MPG read with deeper analysis (`-probesize/-analyzeduration 200M`) and `+genpts` | DVD subtitles appear late and timestamps may be missing | auto |
-| Audio **interleaved** with the video (`-max_interleave_delta 0`), checked at the end (max distance over the first 300 s, OK up to 2 s) | Otherwise the new audio may sit far behind in the file (37 s of audio only at 24 MB) and small-buffer TVs stall at the start | auto |
+| Audio **interleaved** with the video: the target's subtitles are read by a second demuxer of the same file, checked at the end (max distance over the first 300 s, OK up to 2 s) | ffmpeg only lets the input feeding the stream furthest behind keep reading; a sparse subtitle track (forced-only) on the video's input held the new audio back, so it sat far behind in the file (37 s of audio only at 24 MB; small-buffer TVs stall at the start) or, with `-max_interleave_delta 0`, the whole movie was buffered in RAM | auto |
 | Written to `.<output>.part`, **renamed only when done** | Plex ignores dotfiles, so it never scans a half-written file; a failure or Ctrl-C leaves nothing under the final name | auto |
 
 ## 🔧 Troubleshooting <a name="troubleshooting"></a>
@@ -217,7 +217,7 @@ Candidates the durations cannot separate (e.g. 23.976 vs 24 fps, 0.1% apart) pri
 - **`inconclusive measurement`:** the tracks may share nothing (another score/mix) or the reference is wrong: check `--ref-audio` (a commentary track will not do) and try `--points 24`.
 - **`N windows without a reliable peak were ignored`** on a dub is normal: dialogue-only scenes have nothing in common.
 - **`PROBLEM: TVs may stall at the start`** (interleave check): the new audio is more than 2 s away from the video in the file. Remux again; if it persists, open an issue.
-- **Memory:** to interleave, ffmpeg buffers packets until every track has one. A very sparse subtitle track (forced-only) grows that buffer (90 MB file: ~156 MB peak vs ~62 MB); very large remuxes may reach a few GB.
+- **Memory and disk reads:** the mux buffers at most ~10 s of packets (ffmpeg's default `-max_interleave_delta`), even with sparse subtitle tracks (a 650 MB test file with a 2-event forced track: ~100 MB peak, it was ~710 MB, i.e. the whole file). The price is that the target is read twice when it has subtitles: the subtitle reader runs ahead to each next event, so with a sparse track it may read up to the whole file once more.
 - **Run time:** only the new audio is re-encoded (video is copied); `--auto-sync` and `--verify` decode the audio tracks once each.
 
 ## 📁 Project structure <a name="structure"></a>
@@ -227,6 +227,7 @@ remuxy/
 ├── install.sh              installer (apt/pacman + pipx)
 ├── pyproject.toml          package metadata and commands
 ├── assets/                 logo, TUI screenshot
+├── tests/                  pytest suite (`pip install pytest`, then `pytest`): synthetic signals, no media files
 └── src/remuxy/
     ├── remux.py            `remux` command: orchestrates the steps below
     ├── remuxy.py           `remuxy` command: starts the TUI

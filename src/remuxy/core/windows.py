@@ -13,21 +13,23 @@ def plan(S, T, a, b, args):
     return [lo + (span - win) * (0.03 + 0.94 * i / (n - 1)) for i in range(n)], win
 
 
-def collect(S, T, a0, b0, args, search, title, quiet=False):
+def collect(S, T, a0, b0, args, search, title, quiet=False, min_score=None, prefer=None):
     """Measures every planned window around the model t_target = a0 + b0 * t_source.
-    Returns ([(ts, u, correlation)] of the windows above --min-score, window length)."""
+    `min_score` overrides --min-score; `prefer` is passed to measure_point (peak nearest the model).
+    Returns ([(ts, u, correlation)] of the windows above the minimum score, window length)."""
+    min_score = args.min_score if min_score is None else min_score
     starts, win = plan(S, T, a0, b0, args)
     if not quiet:
         print(f"[auto-sync] {title}: {len(starts)} windows of {win:.0f}s, search ±{search:.0f}s")
     pts = []
     for ts in starts:
-        r = measure_point(S, T, ts, a0, b0, win, search)
+        r = measure_point(S, T, ts, a0, b0, win, search, prefer)
         if r is None:
             if not quiet:
                 print(f"  t={ts:7.1f}s  (no comparable audio)")
             continue
         ts, u, z = r
-        ok = z >= args.min_score
+        ok = z >= min_score
         if not quiet:
             print(f"  t={ts:7.1f}s -> target {u:9.3f}s   deviation vs predicted {u - (a0 + b0 * ts):+8.3f}s   "
                   f"correlation {z:4.2f}{'' if ok else ' (weak, discarded)'}")

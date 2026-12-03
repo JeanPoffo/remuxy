@@ -20,8 +20,24 @@ def zscore(v):
     return (v - v.mean()) / (v.std() + 1e-9)
 
 
-def measure_point(S, T, ts, a0, b0, win, search):
+def pick_peak(tot, k0, prefer):
+    """Index of the correlation peak: the highest one, or with `prefer` (0-1) the local peak nearest index `k0`
+    among those reaching `prefer` x the highest. Repeated music (a phrase or beat that comes back every few
+    seconds) gives near-equal peaks one period apart, and the noise of differing dialogue decides which of
+    them is the highest; a caller that knows where the peak should be uses `prefer` to take the right one."""
+    import numpy as np
+    k = int(np.argmax(tot))
+    if not prefer:
+        return k
+    inner = tot[1:-1]
+    peaks = np.flatnonzero((inner >= tot[:-2]) & (inner >= tot[2:]) & (inner >= prefer * tot[k])) + 1
+    return int(peaks[np.argmin(np.abs(peaks - k0))]) if len(peaks) else k
+
+
+def measure_point(S, T, ts, a0, b0, win, search, prefer=None):
     """For the source stretch [ts, ts+win], finds where it lands in the target.
+    `prefer` (0-1): take the peak nearest the predicted position when it reaches that fraction of the highest
+    one (see pick_peak); without it the highest peak wins.
     Returns (ts, u, correlation): u = target time matching ts. None when there is no comparable audio."""
     import numpy as np
     hz = ENV_HZ
@@ -49,7 +65,7 @@ def measure_point(S, T, ts, a0, b0, win, search):
     if not used:
         return None
     tot /= used
-    k = int(np.argmax(tot))
+    k = pick_peak(tot, round((a0 + b0 * ts) * hz) - j, prefer)  # index of the predicted position
     frac = 0.0  # sub-sample refinement (parabola through the 3 points around the peak)
     if 0 < k < len(tot) - 1:
         y0, y1, y2 = tot[k - 1], tot[k], tot[k + 1]
